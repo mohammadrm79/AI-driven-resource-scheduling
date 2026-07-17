@@ -1,0 +1,119 @@
+# ============================
+#  محیط مجازی (Virtual Environment)
+# ============================
+# اگر محیط مجازی شما در این پوشه‌هاست، گیت آن را نادیده می‌گیرد
+venv/
+env/
+.venv/
+.env/
+virtualenv/
+ENV/
+env.bak/
+venv.bak/
+
+# ============================
+#  فایل‌های کامپایل شده پایتون (بایت‌کد)
+# ============================
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pyz
+*.pyzw
+
+# ============================
+#  فایل‌های توزیع و ساخت (Build)
+# ============================
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+develop-eggs/
+downloads/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+lib64/
+parts/
+
+# ============================
+#  فایل‌های تست و پوشش کد (Testing & Coverage)
+# ============================
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+*.cover
+*.log
+hypothesis/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+
+# ============================
+#  فایل‌های محیطی و رمزها (Environment Variables & Secrets)
+# ============================
+.env
+.env.local
+.env.*.local
+*.secret
+secrets.yaml
+config.ini
+
+# ============================
+#  فایل‌های مربوط به ویرایشگرهای کد (IDEs)
+# ============================
+# VS Code
+.vscode/
+*.code-workspace
+
+# PyCharm
+.idea/
+*.iml
+*.iws
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+*.swp
+*.swo
+*~
+
+# ============================
+#  فایل‌های سیستمی (سیستم‌عامل)
+# ============================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# ============================
+#  داکر (در صورت استفاده)
+# ============================
+.dockerignore
+*.dockerignore
+
+# ============================
+#  متفرقه (Jupyter, Logs, Database)
+# ============================
+.ipynb_checkpoints/
+*.ipynb
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.tmp
+*.temp

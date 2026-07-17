@@ -1,0 +1,2 @@
+timesteps,approx_kl,clip_fraction,entropy,policy_loss,value_loss,grad_norm
+4096,,,,,,

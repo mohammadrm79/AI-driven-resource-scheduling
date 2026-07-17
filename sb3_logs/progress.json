@@ -1,0 +1,8 @@
+{
+  "time/iterations": 1,
+  "rollout/ep_rew_mean": 727.5810266363637,
+  "rollout/ep_len_mean": 350.90909090909093,
+  "time/fps": 86,
+  "time/time_elapsed": 47,
+  "time/total_timesteps": 4096
+}
