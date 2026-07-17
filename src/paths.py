@@ -3,9 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 
 # Project root / ریشهٔ پروژه
+# All runtime paths are derived from this location to avoid hard-coded
+# relative paths inside training code.
+# همهٔ مسیرهای اجرایی از این نقطه مشتق می‌شوند تا کد training وابسته به
+# مسیرهای نسبیِ پراکنده نباشد.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 # Generated artifacts / فایل‌های تولیدی
+# The repository keeps outputs separate from source code so that repeated
+# training runs do not clutter the root directory.
+# خروجی‌ها از کد جدا شده‌اند تا اجرای مجدد training روت پروژه را شلوغ نکند.
 GENERATED_DIR = PROJECT_ROOT / "generated"
 SB3_LOGS_DIR = GENERATED_DIR / "sb3_logs"
 TB_LOGS_DIR = GENERATED_DIR / "tb_logs"
@@ -40,4 +47,3 @@ def ensure_generated_dirs() -> None:
         EVAL_LOGS_DIR,
     ):
         path.mkdir(parents=True, exist_ok=True)
-

@@ -17,6 +17,8 @@ from .paths import TB_LOGS_DIR
 
 
 def make_vec_env(workload_pattern="mixed", n_envs=4):
+    # Create parallel training environments and normalize observations/rewards.
+    # محیط‌های موازی برای آموزش ساخته می‌شوند و observation/reward نرمال می‌شوند.
     def make_env(rank):
         def _init():
             env = AdvancedSchedulingEnv(workload_pattern=workload_pattern)
@@ -31,6 +33,8 @@ def make_vec_env(workload_pattern="mixed", n_envs=4):
 
 
 def make_eval_env(workload_pattern="mixed", n_envs=1):
+    # Evaluation uses the same environment logic but no reward normalization.
+    # ارزیابی از همان منطق محیط استفاده می‌کند ولی reward normalization ندارد.
     def _init():
         return Monitor(AdvancedSchedulingEnv(workload_pattern=workload_pattern))
 
@@ -42,6 +46,8 @@ def make_eval_env(workload_pattern="mixed", n_envs=1):
 
 
 def parse_cli_args():
+    # Minimal CLI so the training run can be parameterized without editing code.
+    # یک CLI حداقلی تا اجرای آموزش بدون تغییر کد قابل تنظیم باشد.
     parser = argparse.ArgumentParser(description="RL scheduler training")
     parser.add_argument("--total-timesteps", type=int, default=80_000)
     parser.add_argument("--num-envs", type=int, default=4)
@@ -51,12 +57,16 @@ def parse_cli_args():
 
 
 def build_model(env, use_masking=False):
+    # Configure schedules and policy kwargs once so training stays reproducible.
+    # زمان‌بندها و policy kwargs یک‌بار تنظیم می‌شوند تا آموزش قابل بازتولید بماند.
     tensorboard_log = str(TB_LOGS_DIR) if _tensorboard_available() else None
     learning_rate = cosine_schedule(1e-4, 3e-5)
     clip_range = cosine_schedule(0.15, 0.10)
     policy_kwargs = dict(lstm_hidden_size=128, n_lstm_layers=1, shared_lstm=False, enable_critic_lstm=True)
 
     if use_masking and MaskablePPO is not None:
+        # Action masking is preferred when the policy library supports it.
+        # وقتی کتابخانه از action masking پشتیبانی می‌کند، همین مسیر ترجیح دارد.
         logger.info("Initializing MaskablePPO with action masks...")
         return MaskablePPO(
             policy="MlpPolicy",
@@ -78,6 +88,8 @@ def build_model(env, use_masking=False):
         )
 
     logger.info("Initializing RecurrentPPO...")
+    # Fallback path when masking is unavailable.
+    # مسیر جایگزین در صورت نبود پشتیبانی masking.
     return RecurrentPPO(
         policy="MlpLstmPolicy",
         env=env,

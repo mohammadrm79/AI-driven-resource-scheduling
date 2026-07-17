@@ -56,19 +56,29 @@ def run() -> None:
     import matplotlib.pyplot as plt
     import pandas as pd
 
+    # Parse runtime options once so the rest of the pipeline can stay pure.
+    # پارامترهای اجرا فقط یک‌بار خوانده می‌شوند تا بقیهٔ pipeline تمیز بماند.
     args = parse_cli_args()
     if args.debug:
+        # Toggle verbose profiling globally because many modules consult this flag.
+        # این flag به‌صورت سراسری فعال می‌شود چون چند ماژول مختلف از آن استفاده می‌کنند.
         core.DEBUG_PROFILING = True
 
+    # Ensure the output tree exists before any model, log, or plot is written.
+    # قبل از نوشتن هر فایل، ساختار خروجی آماده می‌شود.
     ensure_generated_dirs()
     os.makedirs(SB3_LOGS_DIR, exist_ok=True)
     os.makedirs(TB_LOGS_DIR, exist_ok=True)
 
     # Environment check / بررسی محیط
+    # We validate the custom Gymnasium env before launching a long training run.
+    # قبل از شروع آموزش طولانی، محیط سفارشی با check_env بررسی می‌شود.
     core.logger.info("Running environment check...")
     check_env(AdvancedSchedulingEnv())
 
     # Vectorized env setup / تنظیم محیط‌های برداری
+    # VecEnv speeds up experience collection and keeps training stable.
+    # VecEnv جمع‌آوری تجربه را سریع‌تر و پایدارتر می‌کند.
     core.logger.info("Creating vectorized environment...")
     env = make_vec_env(workload_pattern="mixed", n_envs=args.num_envs)
     eval_env = make_eval_env(workload_pattern="mixed", n_envs=1)
@@ -79,10 +89,16 @@ def run() -> None:
         pass
 
     # Model / مدل
+    # The model factory hides the PPO variant selection and optimizer schedule.
+    # factory مدل، انتخاب نوع PPO و زمان‌بند optimizer را پنهان می‌کند.
     model = build_model(env, use_masking=True if MaskablePPO is not None else False)
     sb3_logger = configure(str(SB3_LOGS_DIR), ["stdout", "csv", "json"])
     model.set_logger(sb3_logger)
 
+    # Callbacks are stacked so each one handles a separate concern:
+    # checkpointing, eval, stability, entropy, timing, and curriculum.
+    # callbackها به‌صورت لایه‌ای چیده شده‌اند تا هرکدام یک وظیفهٔ جدا داشته باشند:
+    # ذخیرهٔ checkpoint، ارزیابی، پایداری، entropy، زمان‌سنجی و curriculum.
     checkpoint_callback = CheckpointCallback(save_freq=20_000, save_path=str(CHECKPOINTS_DIR), name_prefix="scheduler")
     eval_callback = EvalCallback(
         eval_env,
@@ -107,6 +123,8 @@ def run() -> None:
     curriculum_callback = CurriculumCallback(curriculum_schedule)
 
     # Optional imitation warm-start / گرم‌کردن اختیاری با imitation
+    # We bootstrap the agent from heuristic behavior to reduce random exploration cost.
+    # با رفتار heuristic مدل را warm-start می‌کنیم تا هزینهٔ exploration تصادفی کمتر شود.
     demos = []
     for demo_pattern in ("cpu_heavy", "memory_heavy", "mixed"):
         demos.extend(
@@ -127,6 +145,8 @@ def run() -> None:
     pretrain_policy_from_demos(model, demos, epochs=1, batch_size=64, learning_rate=1e-4)
 
     # Training / آموزش
+    # The core RL loop now consumes the environment and callback stack above.
+    # حلقهٔ اصلی RL حالا از محیط و callbackهای بالا استفاده می‌کند.
     core.logger.info("Training started...")
     model.learn(
         total_timesteps=args.total_timesteps,
@@ -135,6 +155,8 @@ def run() -> None:
     )
 
     # Save outputs / ذخیرهٔ خروجی‌ها
+    # Runtime artifacts are always written under generated/ for a clean root tree.
+    # همهٔ خروجی‌های زمان اجرا زیر generated/ ذخیره می‌شوند تا روت تمیز بماند.
     core.logger.info("Saving model...")
     model.save(MODEL_BASE_PATH)
     env.save(VECNORMALIZE_PATH)
@@ -176,11 +198,15 @@ def run() -> None:
         pass
 
     # Evaluation / ارزیابی
+    # Use the trained agent and classical baselines on multiple workload patterns.
+    # عامل آموزش‌دیده و baselineها روی چند الگوی workload سنجیده می‌شوند.
     core.logger.info("Running evaluation...")
     patterns = ["mixed", "burst", "cpu_heavy", "memory_heavy", "periodic"]
     results = []
 
     for pattern in patterns:
+        # Each pattern probes a different workload regime so the benchmark is not one-dimensional.
+        # هر pattern یک regime متفاوت را می‌سنجد تا benchmark تک‌بعدی نباشد.
         core.logger.info("Evaluating pattern=%s", pattern)
         eval_env = make_eval_env(workload_pattern=pattern, n_envs=1)
         eval_env = VecNormalize.load(str(VECNORMALIZE_PATH), eval_env)
@@ -189,6 +215,7 @@ def run() -> None:
 
         raw_eval_env = AdvancedSchedulingEnv(workload_pattern=pattern)
 
+        # Learned policy evaluation / ارزیابی policy یادگرفته‌شده
         ppo_reward, ppo_metrics = evaluate_policy(model, eval_env)
         ppo_summary = summarize_evaluation(ppo_metrics)
         core.logger.info("Evaluation summary for %s / PPO: %s", pattern, ppo_summary)
@@ -214,6 +241,8 @@ def run() -> None:
             }
         )
 
+        # Heuristic baselines are evaluated on the same pattern and same env class.
+        # baselineهای heuristic روی همان الگو و همان کلاس محیط ارزیابی می‌شوند.
         ff = FirstFitScheduler(raw_eval_env)
         ff_reward, ff_metrics = evaluate_policy(ff, raw_eval_env)
         ff_summary = summarize_evaluation(ff_metrics)
@@ -284,6 +313,8 @@ def run() -> None:
         core.logger.info("Policy sanity for %s: %s", pattern, {"schedules_any_jobs": pattern_summary["schedules_any_jobs"], "utilization_nonzero": pattern_summary["utilization"] > 0, "collapse_detected": pattern_summary["collapse_detected"]})
 
     df = pd.DataFrame(results)
+    # Aggregate all benchmarks into a single table for CSV export and plotting.
+    # همهٔ benchmarkها در یک جدول جمع می‌شوند تا هم CSV و هم نمودار ساخته شود.
     final_summary = {
         "mean_reward": float(df["Reward"].mean()),
         "std_reward": float(df["Reward"].std(ddof=0)),
@@ -297,6 +328,8 @@ def run() -> None:
     df.to_csv(BENCHMARK_RESULTS_PATH, index=False)
 
     if diagnostics_callback.history:
+        # Diagnostic curves help spot training instability after the run.
+        # نمودارهای diagnostics برای تشخیص ناپایداری آموزش بعد از اجرا مفیدند.
         diag_df = pd.DataFrame(diagnostics_callback.history)
         diag_df.to_csv(PPO_DIAGNOSTICS_PATH, index=False)
         plt.figure(figsize=(10, 5))
@@ -316,6 +349,8 @@ def run() -> None:
 
     try:
         if "ppo_metrics" in locals():
+            # Node-frequency bars give a quick view of placement bias.
+            # نمودار فراوانی nodeها یک نمای سریع از سوگیری placement می‌دهد.
             action_hist = np.asarray(ppo_metrics["action_stats"].get("per_node", {}), dtype=float)
             if action_hist.size > 0:
                 plt.figure(figsize=(10, 4))
@@ -337,6 +372,8 @@ def run() -> None:
     print("=" * 80)
 
     plt.figure(figsize=(14, 7))
+    # Final comparison plot: reward per policy over workload patterns.
+    # نمودار نهایی: reward هر policy روی الگوهای مختلف workload.
     for policy in df["Policy"].unique():
         subset = df[df["Policy"] == policy]
         plt.plot(subset["Pattern"], subset["Reward"], marker="o", linewidth=2, label=policy)

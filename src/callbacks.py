@@ -15,6 +15,8 @@ class ProgressLogCallback(BaseCallback):
     """Progress logger / ثبت روند آموزش"""
 
     def __init__(self, total_timesteps, log_every_steps=10_000, verbose=0):
+        # This callback reports long-running training progress in human terms.
+        # این callback پیشرفت آموزش طولانی را به زبان قابل‌فهم گزارش می‌کند.
         super().__init__(verbose)
         self.total_timesteps = total_timesteps
         self.log_every_steps = log_every_steps
@@ -26,6 +28,8 @@ class ProgressLogCallback(BaseCallback):
         self.last_log_step = 0
 
     def _on_step(self) -> bool:
+        # Only log when enough steps have passed or training is nearly done.
+        # فقط وقتی به آستانهٔ step رسیده باشیم یا آموزش نزدیک پایان باشد لاگ می‌زنیم.
         if self.num_timesteps - self.last_log_step < self.log_every_steps and self.num_timesteps < self.total_timesteps:
             return True
 
@@ -53,6 +57,10 @@ class StabilityDiagnosticsCallback(BaseCallback):
     """Training stability guard / نگهبان پایداری آموزش"""
 
     def __init__(self, warn_kl=0.05, warn_clip=0.25, warn_entropy=0.15, log_every_rollouts=5, verbose=0):
+        # The callback watches for collapse signals such as exploding KL,
+        # overly aggressive clipping, or near-zero entropy.
+        # این callback نشانه‌های ناپایداری مثل KL زیاد، clipping شدید،
+        # یا collapse شدن entropy را زیر نظر می‌گیرد.
         super().__init__(verbose)
         self.warn_kl = warn_kl
         self.warn_clip = warn_clip
@@ -78,6 +86,8 @@ class StabilityDiagnosticsCallback(BaseCallback):
             return None
 
     def _on_step(self) -> bool:
+        # Guard against invalid rewards and invalid policy parameters.
+        # محافظت در برابر reward نامعتبر و پارامترهای غیرمعتبر policy.
         rewards = self.locals.get("rewards")
         if rewards is not None and np.any(~np.isfinite(rewards)):
             logger.warning("NaN/inf reward detected during training.")
@@ -111,6 +121,9 @@ class StabilityDiagnosticsCallback(BaseCallback):
         logger.info("Training completed in %.1fs", elapsed)
 
     def _on_rollout_end(self) -> None:
+        # Capture PPO statistics at the end of each rollout so the training
+        # trace can be inspected later.
+        # آمار PPO را در پایان هر rollout ذخیره می‌کنیم تا بعداً قابل بررسی باشد.
         self._rollout_count += 1
         approx_kl = self._extract_scalar("train/approx_kl")
         clip_fraction = self._extract_scalar("train/clip_fraction")
@@ -175,12 +188,16 @@ class EntropyScheduleCallback(BaseCallback):
     """Entropy annealing / کاهش تدریجی entropy"""
 
     def __init__(self, initial_ent_coef=0.015, final_ent_coef=0.003, warmup_fraction=0.10, verbose=0):
+        # Keep exploration stronger early and reduce it as training matures.
+        # در ابتدای آموزش exploration را بیشتر نگه می‌داریم و بعد کاهش می‌دهیم.
         super().__init__(verbose)
         self.initial_ent_coef = initial_ent_coef
         self.final_ent_coef = final_ent_coef
         self.warmup_fraction = warmup_fraction
 
     def _on_rollout_end(self) -> None:
+        # Update the entropy coefficient using training progress.
+        # ضریب entropy بر اساس پیشرفت آموزش به‌روزرسانی می‌شود.
         if self.model is None or self.model._total_timesteps <= 0:
             return
         progress = min(self.num_timesteps / max(self.model._total_timesteps, 1), 1.0)
@@ -201,6 +218,8 @@ class ProfilingCallback(BaseCallback):
     """Timing profiler / پروفایل زمانی"""
 
     def __init__(self, print_every_rollouts=10, verbose=0):
+        # Collect coarse timing data for rollout collection and PPO updates.
+        # داده‌های زمانی تقریبی برای جمع‌آوری rollout و به‌روزرسانی PPO ثبت می‌شوند.
         super().__init__(verbose)
         self.print_every_rollouts = print_every_rollouts
         self.rollout_count = 0
@@ -211,6 +230,8 @@ class ProfilingCallback(BaseCallback):
         self._last_step_count = 0
 
     def _on_rollout_start(self) -> None:
+        # Measure the gap between training update and next rollout collection.
+        # فاصلهٔ بین update قبلی و rollout بعدی اندازه‌گیری می‌شود.
         if self._rollout_end is not None:
             update_duration = time.time() - self._rollout_end
             self.history.append({"phase": "ppo_update", "seconds": update_duration, "timesteps": self.num_timesteps})
@@ -242,11 +263,15 @@ class CurriculumCallback(BaseCallback):
     """Curriculum adjustment / تنظیم curriculum"""
 
     def __init__(self, schedule, verbose=0):
+        # Curriculum progressively changes queue size, max steps, and workload.
+        # curriculum به‌تدریج اندازهٔ صف، max steps و الگوی workload را تغییر می‌دهد.
         super().__init__(verbose)
         self.manager = CurriculumManager(schedule)
         self._current_stage = None
 
     def _apply_stage(self, stage):
+        # Push stage parameters into the environment instances.
+        # پارامترهای هر stage به نمونه‌های محیط اعمال می‌شوند.
         if hasattr(self.training_env, "env_method"):
             try:
                 self.training_env.env_method(
@@ -277,4 +302,3 @@ class CurriculumCallback(BaseCallback):
             self._apply_stage(chosen)
             logger.info("Curriculum stage -> %s", chosen.name)
         return True
-

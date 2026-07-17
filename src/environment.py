@@ -73,6 +73,8 @@ class AdvancedSchedulingEnv(gym.Env):
     metadata = {"render_modes": ["human"]}
 
     def __init__(self, n_nodes=8, max_steps=400, queue_limit=64, workload_pattern="mixed"):
+        # The environment state tracks a small heterogeneous cluster and its job queue.
+        # state محیط یک کلاستر ناهمگن کوچک و صف کارهای آن را نگه می‌دارد.
         super().__init__()
 
         self.n_nodes = n_nodes
@@ -81,6 +83,8 @@ class AdvancedSchedulingEnv(gym.Env):
         self.workload_pattern = workload_pattern
 
         # Heterogeneous cluster / کلاستر ناهمگن
+        # Node capacities are intentionally non-uniform so placement decisions matter.
+        # ظرفیت نودها عمداً یکنواخت نیست تا تصمیم‌گیری placement مهم بماند.
         self.node_capacities = np.array(
             [
                 [1.0, 1.0],
@@ -95,16 +99,24 @@ class AdvancedSchedulingEnv(gym.Env):
             dtype=np.float32,
         )
 
+        # Current allocated resources per node.
+        # منابع تخصیص‌یافتهٔ فعلی برای هر نود.
         self.node_usage = np.zeros((self.n_nodes, 2), dtype=np.float32)
         self.running_jobs = [[] for _ in range(self.n_nodes)]
+        # Waiting jobs are stored in a bounded queue to model admission pressure.
+        # کارهای در انتظار در یک صف محدود نگه‌داری می‌شوند تا فشار admission شبیه‌سازی شود.
         self.queue = deque(maxlen=self.queue_limit)
         self.current_job = None
         self.current_step = 0
 
         # Action space / فضای عمل
+        # N nodes plus one reject action.
+        # n نود به‌علاوهٔ یک عمل reject.
         self.action_space = spaces.Discrete(self.n_nodes + 1)
 
         # Observation space / فضای مشاهده
+        # Observation layout packs node state, job state, and global cluster stats.
+        # ساختار observation شامل وضعیت نودها، وضعیت job و آمار کلی کلاستر است.
         obs_size = self.n_nodes * 7 + 26
         self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(obs_size,), dtype=np.float32)
 
@@ -161,6 +173,8 @@ class AdvancedSchedulingEnv(gym.Env):
         self._recent_fragmentation = 0.0
         self._reward_ema = 0.0
         self._reward_ema_beta = 0.95
+        # Reward weights encode the optimization priorities of the scheduler.
+        # وزن‌های reward اولویت‌های بهینه‌سازی زمان‌بند را مشخص می‌کنند.
         self.reward_weights = {
             "direct_agent_schedules": 3.0,
             "retry_schedules": 0.30,
@@ -209,12 +223,16 @@ class AdvancedSchedulingEnv(gym.Env):
         return cpu_ratio, mem_ratio, intensity
 
     def compute_utilization(self):
+        # Average normalized CPU and memory usage across nodes.
+        # میانگین استفادهٔ نرمال‌شدهٔ CPU و memory در همهٔ نودها.
         cpu_util = float(np.mean(np.clip(self.node_usage[:, 0] / self.node_capacities[:, 0], 0.0, 1.0)))
         mem_util = float(np.mean(np.clip(self.node_usage[:, 1] / self.node_capacities[:, 1], 0.0, 1.0)))
         utilization = float(np.clip((cpu_util + mem_util) / 2.0, 0.0, 1.0))
         return utilization, cpu_util, mem_util
 
     def compute_fragmentation(self):
+        # Fragmentation grows when free resources are split unevenly across nodes.
+        # fragmentation وقتی منابع آزاد بین نودها ناهمگون پخش شوند بیشتر می‌شود.
         free_cpu = np.clip(self.node_capacities[:, 0] - self.node_usage[:, 0], 0.0, self.node_capacities[:, 0])
         free_mem = np.clip(self.node_capacities[:, 1] - self.node_usage[:, 1], 0.0, self.node_capacities[:, 1])
         free_total = np.maximum(self.node_capacities.sum(axis=1), 1e-8)
@@ -226,6 +244,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return float(np.clip(frag + imbalance, 0.0, 1.0))
 
     def compute_queue_stats(self):
+        # Queue statistics summarize waiting pressure and backlog size.
+        # آمار صف فشار انتظار و اندازهٔ backlog را خلاصه می‌کند.
         if not self.queue:
             return 0.0, 0.0, 0.0, 0.0
         avg_wait = float(np.mean([job.waiting_time for job in self.queue])) / max(self.max_steps, 1)
@@ -243,6 +263,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return utilization, util_std, queue_pressure, workload_cpu_ratio, workload_mem_ratio, workload_intensity
 
     def compute_feasible_action_stats(self, job=None):
+        # Estimate how many nodes could host the current job and how good the fit is.
+        # تخمین می‌زند چند نود می‌توانند job فعلی را بپذیرند و fit چقدر خوب است.
         job = self.current_job if job is None else job
         if job is None:
             return 0.0, 0.0, 0.0
@@ -261,6 +283,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return feasible_ratio, best_score, mean_score
 
     def compute_node_fit_score(self, node_id, job=None):
+        # Lower score means a better packing decision for the given node.
+        # امتیاز کمتر یعنی تصمیم packing بهتر برای آن نود.
         job = self.current_job if job is None else job
         if job is None or not self._can_schedule(node_id, job):
             return 1.0
@@ -284,6 +308,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return float(np.clip(packing_score, 0.0, 1.0))
 
     def _schedule_job_on_node(self, node_id, job, source="agent"):
+        # Apply placement and update both resource counters and running-job lists.
+        # placement اعمال می‌شود و هم شمارندهٔ منابع و هم فهرست jobهای در حال اجرا به‌روزرسانی می‌شوند.
         before_cpu = float(self.node_usage[node_id][0])
         before_mem = float(self.node_usage[node_id][1])
         self.running_jobs[node_id].append(job)
@@ -298,11 +324,15 @@ class AdvancedSchedulingEnv(gym.Env):
         return {"before_cpu": before_cpu, "before_mem": before_mem, "after_cpu": after_cpu, "after_mem": after_mem}
 
     def _register_rejection(self):
+        # Rejection also increases no-op streak pressure.
+        # reject کردن هم فشار no-op را بیشتر می‌کند.
         self.total_rejected_jobs += 1
         self.profile_rejected_count += 1
         self._noop_streak += 1
 
     def _register_invalid_action(self):
+        # Invalid action tracking helps detect policy collapse or mask misuse.
+        # رهگیری action نامعتبر به تشخیص collapse policy یا استفادهٔ نادرست از mask کمک می‌کند.
         self.profile_invalid_action_count += 1
         self._noop_streak += 1
         if self._last_action == self.n_nodes:
@@ -319,6 +349,8 @@ class AdvancedSchedulingEnv(gym.Env):
             self._repeat_invalid_streak = 0
 
     def _update_step_utilization_stats(self):
+        # Running averages are used later for info dicts and evaluation summaries.
+        # میانگین‌های جاری بعداً برای info dict و خلاصهٔ ارزیابی استفاده می‌شوند.
         utilization, cpu_util, mem_util = self.compute_utilization()
         self._step_utilization_sum += utilization
         self._step_utilization_count += 1
@@ -338,6 +370,8 @@ class AdvancedSchedulingEnv(gym.Env):
         self._last_action = action
 
     def _get_valid_action_mask(self):
+        # Mask invalid placements so the RL agent can focus on viable choices.
+        # عمل‌های نامعتبر mask می‌شوند تا عامل RL فقط روی گزینه‌های معتبر تمرکز کند.
         mask = np.zeros(self.n_nodes + 1, dtype=bool)
         if self.current_job is None:
             mask[-1] = True
@@ -382,6 +416,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return mask
 
     def action_masks(self):
+        # Exposed for MaskablePPO and for downstream diagnostics.
+        # برای MaskablePPO و همچنین برای diagnostics در دسترس قرار می‌گیرد.
         mask = self._get_valid_action_mask()
         valid_count = int(mask.sum())
         mask_prob = mask.astype(np.float32) / max(valid_count, 1)
@@ -407,6 +443,8 @@ class AdvancedSchedulingEnv(gym.Env):
 
     # Workload generation / تولید workload
     def _generate_job(self):
+        # Synthetic workload generation creates several demand regimes.
+        # تولید synthetic workload چند رژیم تقاضا ایجاد می‌کند.
         t = self.current_step / self.max_steps
         pattern = self.workload_pattern
         if pattern == "cpu_heavy":
@@ -433,6 +471,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return Job(cpu=max(cpu, 0.1), memory=max(mem, 0.1), duration=duration, remaining=duration, priority=priority)
 
     def _queue_job(self, job):
+        # Queue admission models temporary buffering when direct placement fails.
+        # ورود به صف، بافر موقت هنگام شکست placement مستقیم را مدل می‌کند.
         if len(self.queue) < self.queue_limit:
             self.queue.append(job)
             self._pending_jobs += 1
@@ -452,6 +492,8 @@ class AdvancedSchedulingEnv(gym.Env):
             logger.info("Profile summary | %s", summary)
 
     def _update_running_jobs(self):
+        # Decrement remaining times and release resources when jobs complete.
+        # remaining time کم می‌شود و با اتمام job، منابع آزاد می‌گردند.
         update_start = time.perf_counter() if core.DEBUG_PROFILING else None
         completed = 0
         for node_id in range(self.n_nodes):
@@ -483,6 +525,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return result
 
     def _get_obs(self):
+        # Build a dense normalized observation vector for the policy network.
+        # یک بردار observation نرمال‌شده و فشرده برای policy ساخته می‌شود.
         obs_start = time.perf_counter()
         obs = np.empty(self.observation_space.shape[0], dtype=np.float32)
         index = 0
@@ -576,6 +620,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return obs
 
     def _calculate_reward(self, scheduled, rejected, overload, invalid_action, direct_agent_schedules, retry_schedules, fallback_schedules, completed, action_taken=None, valid_action_exists=False):
+        # The reward balances utilization, feasibility, packing quality, and stability.
+        # reward بین utilization، feasibility، کیفیت packing و پایداری توازن برقرار می‌کند.
         reward_start = time.perf_counter() if core.DEBUG_PROFILING else None
         if core.DEBUG_PROFILING:
             core._ts_log("reward_calc_start")
@@ -675,6 +721,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return reward
 
     def reset(self, seed=None, options=None):
+        # Reset returns the environment to a clean initial scheduling episode.
+        # reset محیط را به یک episode تازه و تمیز برمی‌گرداند.
         super().reset(seed=seed)
         self.current_step = 0
         self.node_usage = np.zeros((self.n_nodes, 2), dtype=np.float32)
@@ -696,6 +744,8 @@ class AdvancedSchedulingEnv(gym.Env):
         return self._get_obs(), {}
 
     def step(self, action):
+        # One step = consume one job arrival, place or reject it, then advance time.
+        # هر step یعنی دریافت یک job، placement یا reject، و سپس جلو رفتن زمان.
         step_start = time.perf_counter()
         if core.DEBUG_PROFILING:
             core._ts_log("step_start")
@@ -710,6 +760,8 @@ class AdvancedSchedulingEnv(gym.Env):
         retry_schedules = 0
         fallback_schedules = 0
 
+        # First release any jobs that finished at the beginning of this tick.
+        # ابتدا jobهایی که در این tick تمام شده‌اند آزاد می‌شوند.
         completed = self._update_running_jobs()
         self.total_completed_jobs += completed
 
@@ -721,15 +773,19 @@ class AdvancedSchedulingEnv(gym.Env):
         self._track_action_behavior(action if action < self.action_space.n else self.n_nodes, valid_action_exists)
         if not valid_mask[:-1].any():
             self.profile_saturation_count += 1
+        # If the chosen action is invalid under the current state, replace it with reject.
+        # اگر action انتخاب‌شده در وضعیت فعلی نامعتبر باشد، با reject جایگزین می‌شود.
         if not valid_mask[action]:
             action = self.n_nodes
             invalid_action = 1
             self._register_invalid_action()
 
+        # Reject branch / شاخهٔ reject
         if action == self.n_nodes:
             rejected = 1
             self._register_rejection()
         else:
+            # Placement branch / شاخهٔ placement
             node_id = int(action)
             if self._can_schedule(node_id, job):
                 scheduled = 1
@@ -756,6 +812,8 @@ class AdvancedSchedulingEnv(gym.Env):
         queue_retry_start = time.perf_counter() if core.DEBUG_PROFILING else None
         if core.DEBUG_PROFILING:
             core._ts_log("queue_retry_start")
+        # Retry queued jobs with a small budget so backlog does not grow forever.
+        # کارهای صف‌شده با یک بودجهٔ کوچک دوباره امتحان می‌شوند تا backlog بی‌نهایت نشود.
         if len(self.queue) > 0:
             queued_jobs = list(self.queue)
             queue_size = len(queued_jobs)
@@ -796,8 +854,12 @@ class AdvancedSchedulingEnv(gym.Env):
             self.profile_timer.add("queue_retry", duration)
             core._ts_log(f"queue_retry_end duration={duration * 1000.0:.3f}ms")
 
+        # Sample the next incoming job before computing reward for this transition.
+        # job بعدی قبل از محاسبهٔ reward برای این transition نمونه‌برداری می‌شود.
         self.current_job = self._generate_job()
 
+        # Reward is computed after state transition so it reflects the full outcome.
+        # reward بعد از transition حالت محاسبه می‌شود تا نتیجهٔ کامل را منعکس کند.
         reward = self._calculate_reward(
             scheduled,
             rejected,
@@ -829,6 +891,8 @@ class AdvancedSchedulingEnv(gym.Env):
         if core.DEBUG_PROFILING and self.profile_step_calls % 1000 == 0:
             self._record_profile_summary()
 
+        # Info contains debugging, diagnostics, and evaluation-time statistics.
+        # info شامل اطلاعات debug، diagnostics و آمار ارزیابی است.
         info = {
             "scheduled": scheduled,
             "direct_agent_schedules": direct_agent_schedules,
@@ -875,11 +939,15 @@ class AdvancedSchedulingEnv(gym.Env):
         return self._get_obs(), reward, terminated, truncated, info
 
     def render(self):
+        # Simple textual render for quick inspection during debugging.
+        # render متنی ساده برای بررسی سریع هنگام debugging.
         cpu_util = np.mean(self.node_usage[:, 0] / self.node_capacities[:, 0])
         mem_util = np.mean(self.node_usage[:, 1] / self.node_capacities[:, 1])
         logger.info(f"Step={self.current_step} | Queue={len(self.queue)} | CPU={cpu_util:.2f} | MEM={mem_util:.2f}")
 
     def get_metrics(self):
+        # Aggregate metrics used by evaluation and callbacks.
+        # شاخص‌های تجمیعی برای ارزیابی و callbackها.
         utilization, cpu_util, mem_util = self.compute_utilization()
         rejection_rate = self.total_rejected_jobs / max(self.total_scheduled_jobs + self.total_rejected_jobs, 1)
         feasible_ratio, best_fit_score, mean_fit_score = self.compute_feasible_action_stats()
@@ -913,6 +981,8 @@ class AdvancedSchedulingEnv(gym.Env):
         }
 
     def get_profiling_stats(self):
+        # Runtime hotspots are exposed here for a quick performance summary.
+        # نقاط داغ اجرایی برای خلاصهٔ سریع عملکرد از اینجا خوانده می‌شوند.
         obs_avg = self.profile_obs_time / max(self.profile_obs_calls, 1)
         step_avg = self.profile_step_time / max(self.profile_step_calls, 1)
         return {
@@ -934,6 +1004,8 @@ class AdvancedSchedulingEnv(gym.Env):
         }
 
     def heuristic_action(self, strategy="first_fit"):
+        # Internal expert policy used both for baselines and imitation warm-start.
+        # policy خبرهٔ داخلی هم برای baselineها و هم برای warm-start imitation استفاده می‌شود.
         job = self.current_job
         if job is None:
             return self.n_nodes

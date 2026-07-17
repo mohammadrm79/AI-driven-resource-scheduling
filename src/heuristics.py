@@ -5,6 +5,8 @@ import numpy as np
 
 class FirstFitScheduler:
     def __init__(self, env):
+        # Heuristic baseline over the same environment interface as the RL agent.
+        # baseline heuristic با همان interface محیطی عامل RL.
         self.env = env
 
     def predict(self, obs):
@@ -17,6 +19,8 @@ class FirstFitScheduler:
 
 class RoundRobinScheduler:
     def __init__(self, env):
+        # Rotate across nodes to avoid bias toward a single machine.
+        # چرخش بین نودها برای جلوگیری از سوگیری به یک ماشین خاص.
         self.env = env
         self.current = -1
 
@@ -63,9 +67,13 @@ class BackfillingScheduler:
 
 class DRFScheduler:
     def __init__(self, env):
+        # Dominant Resource Fairness baseline.
+        # baseline مبتنی بر عدالت منبع غالب (DRF).
         self.env = env
 
     def predict(self, obs):
+        # Choose the node that minimizes the dominant resource share after placement.
+        # نودی انتخاب می‌شود که بیشترین سهم منبع پس از استقرار را حداقل کند.
         job = self.env.current_job
         best_node = self.env.n_nodes
         best_share = np.inf
@@ -80,4 +88,3 @@ class DRFScheduler:
                     best_share = dom
                     best_node = node_id
         return best_node
-

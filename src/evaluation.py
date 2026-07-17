@@ -34,6 +34,8 @@ def step_env_compat(environment, action):
 
 
 def safe_env_method(environment, method_name, *args, **kwargs):
+    # Wrapper that works both for plain envs and VecEnv containers.
+    # wrapper سازگار با env ساده و VecEnv است.
     if hasattr(environment, "env_method"):
         result = environment.env_method(method_name, *args, **kwargs)
         if isinstance(result, list) and len(result) == 1:
@@ -46,6 +48,8 @@ def safe_env_method(environment, method_name, *args, **kwargs):
 
 
 def evaluate_policy(policy, env, episodes=5):
+    # Evaluate either a learned policy or a heuristic baseline with the same loop.
+    # هم policy یادگرفته‌شده و هم baseline heuristic با یک حلقه ارزیابی می‌شوند.
     rewards = []
     episode_metrics = []
     action_stats = {
@@ -105,6 +109,8 @@ def evaluate_policy(policy, env, episodes=5):
         raise ValueError("Unsupported environment step() return format.")
 
     def _get_action_mask(environment):
+        # Masking logic is needed for MaskablePPO and also for diagnostics.
+        # منطق masking هم برای MaskablePPO و هم برای گزارش‌گیری لازم است.
         try:
             if hasattr(environment, "num_envs"):
                 mask_list = safe_env_method(environment, "action_masks")
@@ -131,6 +137,8 @@ def evaluate_policy(policy, env, episodes=5):
             return None
 
     for episode in range(episodes):
+        # Each episode gives one trajectory under the current workload pattern.
+        # هر episode یک trajectory در workload فعلی می‌سازد.
         obs, _ = _reset_compat(env)
         done = False
         total_reward = 0
@@ -139,6 +147,8 @@ def evaluate_policy(policy, env, episodes=5):
 
         while not done:
             if hasattr(policy, "policy"):
+                # Learned policy path: the model predicts directly from observations.
+                # مسیر policy یادگرفته‌شده: مدل مستقیماً از observation تصمیم می‌گیرد.
                 action_mask = _get_action_mask(env) if is_maskable_policy else None
                 predict_kwargs = dict(state=lstm_states, episode_start=episode_starts, deterministic=True)
                 if action_mask is not None:
@@ -147,6 +157,8 @@ def evaluate_policy(policy, env, episodes=5):
                 if isinstance(action, np.ndarray):
                     action = int(action.item())
             else:
+                # Heuristic path: the policy object exposes a simple predict(obs).
+                # مسیر heuristic: شیء policy یک predict ساده ارائه می‌دهد.
                 action = policy.predict(obs)
 
             action_int = int(action.item() if isinstance(action, np.ndarray) else action)
@@ -212,6 +224,8 @@ def evaluate_policy(policy, env, episodes=5):
 
 
 def summarize_evaluation(df):
+    # Convert raw episode traces into comparable aggregate metrics.
+    # traceهای خام episode به شاخص‌های تجمیعی قابل‌مقایسه تبدیل می‌شوند.
     action_stats = df.get("action_stats", {})
     behavior_totals = df.get("behavior_totals", {})
     steps = max(int(behavior_totals.get("steps", 0)), 1)
@@ -261,6 +275,8 @@ def summarize_evaluation(df):
 
 
 def collect_heuristic_demos(env, policy_name="best_fit", episodes=20):
+    # Generate imitation-learning samples from a strong heuristic baseline.
+    # نمونه‌های imitation learning از یک heuristic قوی تولید می‌شوند.
     demos = []
     for episode in range(episodes):
         obs, _ = env.reset()
@@ -283,6 +299,8 @@ def collect_heuristic_demos(env, policy_name="best_fit", episodes=20):
 
 
 def pretrain_policy_from_demos(model, demos, epochs=2, batch_size=64, learning_rate=1e-4):
+    # Lightweight warm-start so the RL agent does not start from random actions.
+    # warm-start سبک تا عامل RL از صفرِ کاملاً تصادفی شروع نکند.
     if not demos:
         return False
     optimizer = torch.optim.Adam(model.policy.parameters(), lr=learning_rate)
@@ -328,4 +346,3 @@ def pretrain_policy_from_demos(model, demos, epochs=2, batch_size=64, learning_r
     model.policy.eval()
     logger.info("BC warm-start complete | approx_accuracy=%.3f", final_accuracy)
     return True
-
